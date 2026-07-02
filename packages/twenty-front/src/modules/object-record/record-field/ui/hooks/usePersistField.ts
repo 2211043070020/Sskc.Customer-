@@ -269,7 +269,7 @@ export const usePersistField = ({
           return;
         }
 
-        await updateOneRecord({
+        updateOneRecord({
           objectNameSingular: objectMetadataItem.nameSingular,
           idToUpdate: recordId,
           updateOneRecordInput: {

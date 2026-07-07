@@ -28,8 +28,9 @@ import {
 import { ApplicationRegistrationSourceType } from 'src/engine/core-modules/application/application-registration/enums/application-registration-source-type.enum';
 import { fromManifestApplicationToDisplayFields } from 'src/engine/core-modules/application/application-registration/utils/from-manifest-application-to-display-fields.util';
 import { ApplicationService } from 'src/engine/core-modules/application/application.service';
-import { FileStorageService } from 'src/engine/core-modules/file-storage/file-storage.service';
-import type { ApplicationManifest } from 'twenty-shared/application';
+import { ApplicationManifestStorageService } from 'src/engine/core-modules/application/application-registration/application-manifest-storage.service';
+import { FileStorageService } from 'src/engine/core-modules/file-storage/services/file-storage.service';
+import type { ApplicationManifest, Manifest } from 'twenty-shared/application';
 
 @Injectable()
 export class ApplicationTarballService {
@@ -55,6 +56,7 @@ export class ApplicationTarballService {
     @InjectRepository(ApplicationRegistrationEntity)
     private readonly appRegistrationRepository: Repository<ApplicationRegistrationEntity>,
     private readonly fileStorageService: FileStorageService,
+    private readonly applicationManifestStorageService: ApplicationManifestStorageService,
     private readonly applicationService: ApplicationService,
     private readonly applicationRegistrationVariableService: ApplicationRegistrationVariableService,
     private readonly applicationVersionValidationService: ApplicationVersionValidationService,
@@ -208,11 +210,32 @@ export class ApplicationTarballService {
         },
       });
 
+      let manifestFileId: string | null = null;
+
+      try {
+        const manifestFile =
+          await this.applicationManifestStorageService.writeManifest({
+            applicationRegistrationId: appRegistration.id,
+            manifest: manifest as Manifest,
+            sourceType: ApplicationRegistrationSourceType.TARBALL,
+            version: packageJson?.version ?? null,
+          });
+
+        manifestFileId = manifestFile.id;
+      } catch (error) {
+        this.logger.warn(
+          `Failed to persist manifest file for application registration ${appRegistration.id}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+
       await this.appRegistrationRepository.update(appRegistration.id, {
         sourceType: ApplicationRegistrationSourceType.TARBALL,
         tarballFileId: savedFile.id,
         name: manifest.application?.displayName ?? 'Unknown App',
         manifest,
+        manifestFileId,
         ...fromManifestApplicationToDisplayFields(manifest.application),
         latestAvailableVersion: packageJson?.version ?? null,
         isListed: false,

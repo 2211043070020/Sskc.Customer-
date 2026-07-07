@@ -20,7 +20,7 @@ import { useAtomComponentStateValue } from '@/ui/utilities/state/jotai/hooks/use
 import { useAtomFamilyStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomFamilyStateValue';
 import { useAtomStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomStateValue';
 import { UserContext } from '@/users/contexts/UserContext';
-import { useContext } from 'react';
+import { useContext, useMemo } from 'react';
 import { FIELD_FOR_TOTAL_COUNT_AGGREGATE_OPERATION } from 'twenty-shared/constants';
 import {
   computeRecordGqlOperationFilter,
@@ -97,12 +97,15 @@ export const useAggregateRecordsForRecordTableColumnFooter = (
 
   const fieldName = fieldMetadataItem?.name;
 
-  const recordGqlFieldsAggregate =
-    isDefined(aggregateOperationForViewField) && isDefined(fieldName)
-      ? {
-          [fieldName]: [aggregateOperationForViewField],
-        }
-      : {};
+  const recordGqlFieldsAggregate = useMemo(
+    () =>
+      isDefined(aggregateOperationForViewField) && isDefined(fieldName)
+        ? {
+            [fieldName]: [aggregateOperationForViewField],
+          }
+        : {},
+    [fieldName, aggregateOperationForViewField],
+  );
 
   const anyFieldFilterValue = useAtomComponentStateValue(
     anyFieldFilterValueComponentState,
@@ -114,14 +117,29 @@ export const useAggregateRecordsForRecordTableColumnFooter = (
       filterValue: anyFieldFilterValue,
     });
 
+  const serializedRequestFilters = JSON.stringify(requestFilters);
+  const serializedRecordGroupFilter = JSON.stringify(recordGroupFilter);
+  const serializedAnyFieldFilter = JSON.stringify(anyFieldFilter);
+
+  const filter = useMemo(() => {
+    const parsedRequestFilters = JSON.parse(serializedRequestFilters);
+    const parsedRecordGroupFilter = JSON.parse(serializedRecordGroupFilter);
+    const parsedAnyFieldFilter = JSON.parse(serializedAnyFieldFilter);
+    return {
+      ...parsedRequestFilters,
+      ...parsedRecordGroupFilter,
+      ...parsedAnyFieldFilter,
+    };
+  }, [
+    serializedRequestFilters,
+    serializedRecordGroupFilter,
+    serializedAnyFieldFilter,
+  ]);
+
   const { data, loading } = useAggregateRecords({
     objectNameSingular: objectMetadataItem.nameSingular,
     recordGqlFieldsAggregate,
-    filter: {
-      ...requestFilters,
-      ...recordGroupFilter,
-      ...anyFieldFilter,
-    },
+    filter,
     skip: !isDefined(aggregateOperationForViewField),
   });
 

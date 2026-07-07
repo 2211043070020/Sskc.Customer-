@@ -3,7 +3,7 @@ import '@remote-dom/react/polyfill';
 
 import '../generated/remote-elements';
 
-import { ThreadWebWorker } from '@quilted/threads';
+import { ThreadMessagePort } from '@quilted/threads';
 import {
   BatchingRemoteConnection,
   type RemoteConnection,
@@ -15,12 +15,13 @@ import { isDefined } from 'twenty-shared/utils';
 import { installStyleBridge } from '@/polyfills/installStyleBridge';
 import { installStylePropertyOnRemoteElements } from '@/remote/utils/installStylePropertyOnRemoteElements';
 import { patchRemoteElementSetAttribute } from '@/remote/utils/patchRemoteElementSetAttribute';
+import { installHostFetchProxy } from './utils/installHostFetchProxy';
 import { installErrorEventBridge } from './utils/installErrorEventBridge';
 import { type FrontComponentExecutionContext } from 'twenty-sdk/front-component';
 import { frontComponentHostCommunicationApi } from '@/constants/frontComponentHostCommunicationApi';
 import { HTML_TAG_TO_CUSTOM_ELEMENT_TAG } from '@/constants/HtmlTagToRemoteComponent';
 import { setFrontComponentExecutionContext } from './utils/setFrontComponentExecutionContext';
-import { type FrontComponentHostCommunicationApi } from '../../types/FrontComponentHostCommunicationApi';
+import { type FrontComponentHostThreadExports } from '../../types/FrontComponentHostThreadExports';
 import { type HostToWorkerRenderContext } from '../../types/HostToWorkerRenderContext';
 import { type WorkerExports } from '../../types/WorkerExports';
 import { exposeGlobals } from '../utils/exposeGlobals';
@@ -38,7 +39,7 @@ exposeGlobals({
   __HTML_TAG_TO_CUSTOM_ELEMENT_TAG__: HTML_TAG_TO_CUSTOM_ELEMENT_TAG,
 });
 
-const fetchComponentSource = async (
+const fetchModuleSource = async (
   url: string,
   headers?: Record<string, string>,
 ): Promise<string> => {
@@ -53,12 +54,28 @@ const fetchComponentSource = async (
   return response.text();
 };
 
+const createModuleBlobUrl = (source: string): string =>
+  URL.createObjectURL(new Blob([source], { type: 'application/javascript' }));
+
+const loadSdkModuleBlobUrls = async (
+  sdkClientUrls: { core: string; metadata: string },
+  headers?: Record<string, string>,
+): Promise<{ core: string; metadata: string }> => {
+  const [core, metadata] = await Promise.all([
+    fetchModuleSource(sdkClientUrls.core, headers).then(createModuleBlobUrl),
+    fetchModuleSource(sdkClientUrls.metadata, headers).then(
+      createModuleBlobUrl,
+    ),
+  ]);
+
+  return { core, metadata };
+};
+
 const SDK_IMPORT_SPECIFIERS = [
   'twenty-client-sdk/core',
   'twenty-client-sdk/metadata',
 ] as const;
 
-// Rewrites bare SDK import specifiers to the blob URLs provided by the host.
 const rewriteSdkImports = (
   source: string,
   sdkClientUrls: { core: string; metadata: string },
@@ -81,10 +98,22 @@ const rewriteSdkImports = (
   return rewritten;
 };
 
+let hostThread: ThreadMessagePort<
+  FrontComponentHostThreadExports,
+  WorkerExports
+> | null = null;
+
 const render: WorkerExports['render'] = async (
   connection: RemoteConnection,
   renderContext: HostToWorkerRenderContext,
 ) => {
+  if (isDefined(hostThread)) {
+    installHostFetchProxy(
+      hostThread.imports.hostFetch,
+      renderContext.hostFetchOrigins ?? [],
+    );
+  }
+
   const batchedConnection = new BatchingRemoteConnection(connection);
   const root = document.createElement('remote-root') as RemoteRootElement;
   const renderContainer = document.createElement('remote-fragment');
@@ -122,7 +151,7 @@ const render: WorkerExports['render'] = async (
     ? { Authorization: `Bearer ${renderContext.applicationAccessToken}` }
     : undefined;
 
-  const componentSource = await fetchComponentSource(
+  const componentSource = await fetchModuleSource(
     renderContext.componentUrl,
     authHeaders,
   );
@@ -133,15 +162,15 @@ const render: WorkerExports['render'] = async (
       componentSource.includes(specifier),
     );
 
-  const finalSource = hasSdkImports
-    ? rewriteSdkImports(componentSource, renderContext.sdkClientUrls!)
+  const sdkModuleBlobUrls = hasSdkImports
+    ? await loadSdkModuleBlobUrls(renderContext.sdkClientUrls!, authHeaders)
+    : null;
+
+  const finalSource = isDefined(sdkModuleBlobUrls)
+    ? rewriteSdkImports(componentSource, sdkModuleBlobUrls)
     : componentSource;
 
-  const componentBlob = new Blob([finalSource], {
-    type: 'application/javascript',
-  });
-
-  const importUrl = URL.createObjectURL(componentBlob);
+  const importUrl = createModuleBlobUrl(finalSource);
 
   try {
     /* @vite-ignore */
@@ -150,13 +179,21 @@ const render: WorkerExports['render'] = async (
     componentModule.default(renderContainer);
   } finally {
     URL.revokeObjectURL(importUrl);
+
+    if (isDefined(sdkModuleBlobUrls)) {
+      URL.revokeObjectURL(sdkModuleBlobUrls.core);
+      URL.revokeObjectURL(sdkModuleBlobUrls.metadata);
+    }
   }
 };
 
 const initializeHostCommunicationApi: WorkerExports['initializeHostCommunicationApi'] =
   async () => {
-    const hostApi =
-      ThreadWebWorker.self.import<FrontComponentHostCommunicationApi>();
+    if (!isDefined(hostThread)) {
+      return;
+    }
+
+    const hostApi = hostThread.imports;
 
     frontComponentHostCommunicationApi.navigate = hostApi.navigate;
     frontComponentHostCommunicationApi.requestAccessTokenRefresh =
@@ -186,9 +223,24 @@ const updateContext: WorkerExports['updateContext'] = async (
   setFrontComponentExecutionContext(context);
 };
 
-ThreadWebWorker.self.export({
-  render,
-  initializeHostCommunicationApi,
-  onConfirmationModalResult,
-  updateContext,
+self.addEventListener('message', (event) => {
+  const [transferredPort] = event.ports;
+
+  if (isDefined(hostThread) || !isDefined(transferredPort)) {
+    return;
+  }
+
+  hostThread = new ThreadMessagePort<
+    FrontComponentHostThreadExports,
+    WorkerExports
+  >(transferredPort, {
+    exports: {
+      render,
+      initializeHostCommunicationApi,
+      onConfirmationModalResult,
+      updateContext,
+    },
+  });
+
+  transferredPort.start();
 });

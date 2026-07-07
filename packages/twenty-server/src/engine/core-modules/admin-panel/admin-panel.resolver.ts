@@ -500,6 +500,26 @@ export class AdminPanelResolver {
   }
 
   @UseGuards(AdminPanelGuard)
+  @Query(() => [ApplicationRegistrationEntity])
+  async findApplicationRegistrationListingRequests(): Promise<
+    ApplicationRegistrationEntity[]
+  > {
+    return this.applicationRegistrationService.findManyListingRequests();
+  }
+
+  @UseGuards(AdminPanelGuard)
+  @Mutation(() => ApplicationRegistrationEntity)
+  async reviewApplicationRegistrationListing(
+    @Args('applicationRegistrationId') applicationRegistrationId: string,
+    @Args('approved') approved: boolean,
+  ): Promise<ApplicationRegistrationEntity> {
+    return this.applicationRegistrationService.reviewListing({
+      applicationRegistrationId,
+      approved,
+    });
+  }
+
+  @UseGuards(AdminPanelGuard)
   @Mutation(() => ApplicationRegistrationEntity)
   async updateAdminApplicationRegistration(
     @Args('input') input: UpdateApplicationRegistrationInput,

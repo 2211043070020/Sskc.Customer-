@@ -1,7 +1,10 @@
 import React, { useContext } from 'react';
 
 import { FrontComponentInputFocusContext } from '@/host/contexts/FrontComponentInputFocusContext';
+import { useHostNativeEventListenerRef } from '@/host/hooks/useHostNativeEventListenerRef';
 import { createCaretPreservingElement } from '@/host/utils/createCaretPreservingElement';
+import { createDropTargetProps } from '@/host/utils/createDropTargetProps';
+import { extractHostNativeEventHandlers } from '@/host/utils/extractHostNativeEventHandlers';
 import { filterProps } from '@/host/utils/filterProps';
 import { isTextLikeInputType } from '@/host/utils/isTextLikeInputType';
 import { sanitizeIframeSandbox } from '@/host/utils/sanitizeIframeSandbox';
@@ -31,7 +34,13 @@ export const createHtmlHostWrapper = (htmlTag: string) => {
 
   return ({ children, ...props }: WrapperProps) => {
     const setEditableFocused = useContext(FrontComponentInputFocusContext);
-    const reactProps = filterProps(props, htmlTag);
+    const { nativeEventHandlers, remainingProps: reactProps } =
+      extractHostNativeEventHandlers(filterProps(props, htmlTag));
+
+    const hostNativeEventListenerRef =
+      useHostNativeEventListenerRef(nativeEventHandlers);
+
+    const dropTargetProps = createDropTargetProps(reactProps);
 
     const forcedProps: Record<string, unknown> | undefined = isIframe
       ? { sandbox: sanitizeIframeSandbox(reactProps.sandbox) }
@@ -66,14 +75,20 @@ export const createHtmlHostWrapper = (htmlTag: string) => {
       return createCaretPreservingElement(
         htmlTag,
         reactProps,
-        forcedProps,
+        { ...dropTargetProps, ...forcedProps },
         setEditableFocused,
+        hostNativeEventListenerRef,
       );
     }
 
     return React.createElement(
       htmlTag,
-      { ...reactProps, ...forcedProps },
+      {
+        ...reactProps,
+        ...dropTargetProps,
+        ...forcedProps,
+        ref: hostNativeEventListenerRef,
+      },
       isVoid ? undefined : children,
     );
   };

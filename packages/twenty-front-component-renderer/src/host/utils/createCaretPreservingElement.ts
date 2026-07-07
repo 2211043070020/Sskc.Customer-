@@ -12,6 +12,7 @@ export const createCaretPreservingElement = (
   reactProps: Record<string, unknown>,
   forcedProps: Record<string, unknown> | undefined,
   setEditableFocused: SetEditableFocused | null,
+  hostNativeEventListenerRef?: (node: Element | null) => void,
 ) => {
   const {
     value,
@@ -47,6 +48,7 @@ export const createCaretPreservingElement = (
     onFocus: handleFocus,
     onBlur: handleBlur,
     ref: (node: CaretPreservingElement | null) => {
+      hostNativeEventListenerRef?.(node);
       if (!isDefined(node)) {
         return;
       }
